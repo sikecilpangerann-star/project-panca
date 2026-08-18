@@ -31,6 +31,8 @@
 
   let root = null;
   let timer = null;
+  let autoFailures = 0;
+  const AUTO_MAX_FAILURES = 3;
 
   const esc = (v) => String(v ?? '')
     .replace(/&/g, '&amp;')
@@ -63,12 +65,15 @@
     });
 
     const text = await r.text();
-    let data = {};
+    let data = null;
     try { data = text ? JSON.parse(text) : {}; }
-    catch (_) { data = { raw: text }; }
+    catch (_) { data = null; }
 
     if (!r.ok) {
-      throw new Error(data.error || data.message || data.raw || `HTTP ${r.status}`);
+      throw new Error(data?.error || data?.message || text.slice(0, 200) || `HTTP ${r.status}`);
+    }
+    if (data === null) {
+      throw new Error(`Response bukan JSON valid dari ${path}`);
     }
     return data;
   }
@@ -129,6 +134,11 @@
     if (el) el.innerHTML = html;
   }
 
+  function fail(context, e) {
+    console.error(`[track-tradd] ${context} gagal:`, e);
+    setStatus(`❌ ${context}: ${e.message || 'unknown error'}`);
+  }
+
   function home() {
     stopAuto();
     if (typeof window.showPage === 'function') return window.showPage('home');
@@ -145,13 +155,14 @@
   function stopAuto() {
     if (timer) clearInterval(timer);
     timer = null;
+    autoFailures = 0;
   }
 
   function startAuto() {
     stopAuto();
     timer = setInterval(() => {
       const symbol = root?.querySelector('#ptt-symbol')?.value?.trim();
-      if (symbol) loadPrice(true);
+      if (symbol) loadPrice(true).catch(e => fail('auto-refresh price', e));
     }, 30000);
   }
 
@@ -203,9 +214,18 @@
         </div>
       `);
 
+      autoFailures = 0;
       if (!silent) setStatus(`✓ Price diperbarui • auto-refresh 30 detik.`);
     } catch (e) {
-      setStatus(`❌ ${e.message}`);
+      if (timer) {
+        autoFailures += 1;
+        if (autoFailures >= AUTO_MAX_FAILURES) {
+          stopAuto();
+          fail(`price (auto-refresh dimatikan setelah ${AUTO_MAX_FAILURES} kegagalan)`, e);
+          return;
+        }
+      }
+      fail('price', e);
     }
   }
 
@@ -244,7 +264,7 @@
 
       setStatus(`✓ ${Math.min(list.length,50)} hasil ditampilkan.`);
     } catch (e) {
-      setStatus(`❌ ${e.message}`);
+      fail('market search', e);
     }
   }
 
@@ -272,7 +292,7 @@
 
       setStatus('✓ Technical analysis diterima.');
     } catch (e) {
-      setStatus(`❌ ${e.message}`);
+      fail('technical analysis', e);
     }
   }
 
@@ -294,7 +314,7 @@
 
       setStatus('✓ Market data diterima.');
     } catch (e) {
-      setStatus(`❌ ${e.message}`);
+      fail('market data', e);
     }
   }
 
@@ -331,7 +351,7 @@
       setOutput(renderNews(data, 'Stock News'));
       setStatus('✓ Berita saham diterima.');
     } catch (e) {
-      setStatus(`❌ ${e.message}`);
+      fail('stock news', e);
     }
   }
 
@@ -343,7 +363,7 @@
       setOutput(renderNews(data, 'Crypto News'));
       setStatus('✓ Berita crypto diterima.');
     } catch (e) {
-      setStatus(`❌ ${e.message}`);
+      fail('crypto news', e);
     }
   }
 
@@ -360,7 +380,7 @@
       `);
       setStatus('✓ Data ekonomi diterima.');
     } catch (e) {
-      setStatus(`❌ ${e.message}`);
+      fail('economy indicators', e);
     }
   }
 
@@ -377,7 +397,7 @@
       `);
       setStatus('✓ Metadata market diterima.');
     } catch (e) {
-      setStatus(`❌ ${e.message}`);
+      fail('markets metadata', e);
     }
   }
 
@@ -394,7 +414,7 @@
       `);
       setStatus('✓ Token endpoint berhasil dipanggil.');
     } catch (e) {
-      setStatus(`❌ ${e.message}`);
+      fail('token endpoint', e);
     }
   }
 
