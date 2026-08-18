@@ -47,6 +47,11 @@
     return esc(v);
   };
 
+  const safeUrl = (v) => {
+    const s = String(v ?? '').trim();
+    return /^https?:\/\//i.test(s) ? s : '#';
+  };
+
   const money = (v) => {
     if (v === null || v === undefined || v === '') return '-';
     const n = Number(v);
@@ -306,7 +311,7 @@
       <div class="ptt-news">
         ${arr.slice(0,30).map(n => {
           const titleText = n.title || n.headline || n.name || 'Untitled';
-          const url = n.url || n.link || n.article_url || '#';
+          const url = safeUrl(n.url || n.link || n.article_url);
           const source = n.source || n.publisher || n.author || '';
           const time = n.published || n.published_at || n.datetime || n.date || '';
           return `
