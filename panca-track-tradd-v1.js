@@ -20,6 +20,8 @@
    *   /api/trading/token
    *
    * Put RAPIDAPI_KEY in server/.env, NOT in this file.
+   *
+   * Requires panca-shared.js to be loaded first.
    */
 
   const plugin = {
@@ -32,53 +34,18 @@
   let root = null;
   let timer = null;
 
-  const esc = (v) => String(v ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-
-  const fmt = (v) => {
-    if (v === null || v === undefined || v === '') return '-';
-    if (typeof v === 'number') {
-      return new Intl.NumberFormat('en-US', { maximumFractionDigits: 8 }).format(v);
-    }
-    return esc(v);
+  const shared = () => {
+    const s = window.PancaShared;
+    if (!s) throw new Error('panca-shared.js must be loaded before panca-track-tradd-v1.js');
+    return s;
   };
 
-  const money = (v) => {
-    if (v === null || v === undefined || v === '') return '-';
-    const n = Number(v);
-    if (!Number.isFinite(n)) return esc(v);
-    return new Intl.NumberFormat('en-US', {
-      maximumFractionDigits: 8
-    }).format(n);
-  };
-
-  async function api(path, options = {}) {
-    const r = await fetch(path, {
-      credentials: 'same-origin',
-      ...options
-    });
-
-    const text = await r.text();
-    let data = {};
-    try { data = text ? JSON.parse(text) : {}; }
-    catch (_) { data = { raw: text }; }
-
-    if (!r.ok) {
-      throw new Error(data.error || data.message || data.raw || `HTTP ${r.status}`);
-    }
-    return data;
-  }
+  const esc = (v) => shared().escapeHtml(v);
+  const money = (v) => shared().formatNumber(v);
+  const api = (path, options) => shared().fetchJson(path, options);
 
   function css() {
-    if (document.getElementById('ptt-v1-style')) return;
-
-    const s = document.createElement('style');
-    s.id = 'ptt-v1-style';
-    s.textContent = `
+    shared().injectStyle('ptt-v1-style', `
       .ptt-v1{font-family:inherit;color:inherit}
       .ptt-v1 *{box-sizing:border-box}
       .ptt-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;margin-bottom:14px}
@@ -115,25 +82,20 @@
         .ptt-head{display:block}
         .ptt-actions{margin-top:9px}
       }
-    `;
-    document.head.appendChild(s);
+    `);
   }
 
   function setStatus(text) {
-    const el = root?.querySelector('#ptt-status');
-    if (el) el.textContent = text;
+    shared().textSetter(() => root)('#ptt-status', text);
   }
 
   function setOutput(html) {
-    const el = root?.querySelector('#ptt-output');
-    if (el) el.innerHTML = html;
+    shared().htmlSetter(() => root)('#ptt-output', html);
   }
 
   function home() {
     stopAuto();
-    if (typeof window.showPage === 'function') return window.showPage('home');
-    if (typeof window.navigateTo === 'function') return window.navigateTo('home');
-    location.hash = '#home';
+    shared().navigateHome();
   }
 
   function unmount() {
@@ -156,20 +118,12 @@
   }
 
   function normalizePrice(data) {
-    const raw = data?.data || data?.result || data;
+    const raw = shared().unwrap(data);
     if (Array.isArray(raw)) return raw[raw.length - 1] || {};
     return raw || {};
   }
 
-  function getNumber(obj, keys) {
-    for (const key of keys) {
-      if (obj && obj[key] !== undefined && obj[key] !== null && obj[key] !== '') {
-        const n = Number(obj[key]);
-        if (Number.isFinite(n)) return n;
-      }
-    }
-    return null;
-  }
+  const getNumber = (obj, keys) => shared().pickNumber(obj, keys);
 
   async function loadPrice(silent = false) {
     const symbol = root?.querySelector('#ptt-symbol')?.value?.trim() || 'BINANCE:BTCUSDT';
@@ -179,7 +133,7 @@
     if (!silent) setStatus(`Mengambil price ${symbol}...`);
 
     try {
-      const data = await api(`/api/trading/price?symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(timeframe)}&range=${encodeURIComponent(range)}`);
+      const data = await api('/api/trading/price', { query: { symbol, timeframe, range } });
       const obj = normalizePrice(data);
 
       const price = getNumber(obj, ['close','price','last','value','c']);
@@ -216,8 +170,8 @@
     setStatus(`Mencari market: ${q}...`);
 
     try {
-      const data = await api(`/api/trading/search?query=${encodeURIComponent(q)}&filter=${encodeURIComponent(filter)}`);
-      const list = Array.isArray(data) ? data : (data.data || data.results || data.items || []);
+      const data = await api('/api/trading/search', { query: { query: q, filter } });
+      const list = shared().toList(data);
 
       if (!list.length) {
         setOutput(`<div class="ptt-empty">Tidak ada hasil untuk <b>${esc(q)}</b>.</div>`);
@@ -255,12 +209,10 @@
     setStatus(`Mengambil technical analysis ${symbol}...`);
 
     try {
-      const path = indicators
-        ? `/api/trading/indicators?symbol=${encodeURIComponent(symbol)}`
-        : `/api/trading/ta?symbol=${encodeURIComponent(symbol)}`;
+      const path = indicators ? '/api/trading/indicators' : '/api/trading/ta';
 
-      const data = await api(path);
-      const obj = data?.data || data;
+      const data = await api(path, { query: { symbol } });
+      const obj = shared().unwrap(data);
 
       setOutput(`
         <div class="ptt-card">
@@ -281,8 +233,8 @@
     setStatus(`Mengambil market data ${symbol}...`);
 
     try {
-      const data = await api(`/api/trading/market-data?symbol=${encodeURIComponent(symbol)}`);
-      const obj = data?.data || data;
+      const data = await api('/api/trading/market-data', { query: { symbol } });
+      const obj = shared().unwrap(data);
 
       setOutput(`
         <div class="ptt-card">
@@ -298,17 +250,18 @@
     }
   }
 
-  function renderNews(list, title) {
-    const arr = Array.isArray(list) ? list : (list?.data || list?.results || list?.items || []);
+  function renderNews(list) {
+    const arr = shared().toList(list);
     if (!arr.length) return `<div class="ptt-empty">Tidak ada berita.</div>`;
 
     return `
       <div class="ptt-news">
         ${arr.slice(0,30).map(n => {
-          const titleText = n.title || n.headline || n.name || 'Untitled';
-          const url = n.url || n.link || n.article_url || '#';
-          const source = n.source || n.publisher || n.author || '';
-          const time = n.published || n.published_at || n.datetime || n.date || '';
+          const pick = shared().pickField;
+          const titleText = pick(n, ['title','headline','name'], 'Untitled');
+          const url = pick(n, ['url','link','article_url'], '#');
+          const source = pick(n, ['source','publisher','author'], '');
+          const time = pick(n, ['published','published_at','datetime','date'], '');
           return `
             <article>
               <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">
@@ -327,8 +280,8 @@
     setStatus(`Mengambil berita saham ${symbol}...`);
 
     try {
-      const data = await api(`/api/trading/news/stock?symbol=${encodeURIComponent(symbol)}&lang=en&market_country=US`);
-      setOutput(renderNews(data, 'Stock News'));
+      const data = await api('/api/trading/news/stock', { query: { symbol, lang: 'en', market_country: 'US' } });
+      setOutput(renderNews(data));
       setStatus('✓ Berita saham diterima.');
     } catch (e) {
       setStatus(`❌ ${e.message}`);
@@ -339,8 +292,8 @@
     setStatus('Mengambil berita crypto...');
 
     try {
-      const data = await api('/api/trading/news/crypto?lang=en');
-      setOutput(renderNews(data, 'Crypto News'));
+      const data = await api('/api/trading/news/crypto', { query: { lang: 'en' } });
+      setOutput(renderNews(data));
       setStatus('✓ Berita crypto diterima.');
     } catch (e) {
       setStatus(`❌ ${e.message}`);
@@ -351,11 +304,11 @@
     setStatus('Mengambil world economy indicators...');
 
     try {
-      const data = await api('/api/trading/economy?category=gdp,lbr');
+      const data = await api('/api/trading/economy', { query: { category: 'gdp,lbr' } });
       setOutput(`
         <div class="ptt-card">
           <div class="ptt-label">World Economy Indicators</div>
-          <pre class="ptt-pre">${esc(JSON.stringify(data?.data || data,null,2))}</pre>
+          <pre class="ptt-pre">${esc(JSON.stringify(shared().unwrap(data),null,2))}</pre>
         </div>
       `);
       setStatus('✓ Data ekonomi diterima.');
@@ -372,7 +325,7 @@
       setOutput(`
         <div class="ptt-card">
           <div class="ptt-label">Markets Metadata</div>
-          <pre class="ptt-pre">${esc(JSON.stringify(data?.data || data,null,2))}</pre>
+          <pre class="ptt-pre">${esc(JSON.stringify(shared().unwrap(data),null,2))}</pre>
         </div>
       `);
       setStatus('✓ Metadata market diterima.');
@@ -553,9 +506,5 @@
     loadPrice(false);
   }
 
-  window.PANCA_PLUGINS = window.PANCA_PLUGINS || [];
-  window.PANCA_PLUGINS.push({
-    ...plugin,
-    mount
-  });
+  shared().registerPlugin({ ...plugin, mount });
 })();
